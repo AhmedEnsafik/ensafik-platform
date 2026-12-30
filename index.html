@@ -113,7 +113,7 @@ add('decisions',{...b,...x,'قيمة الخدمات':v,'رابط العرض ال
 if(!i){add('contracts',{...b,'بريد العميل':m,...x,'حالة التصميم':'بانتظار التصميم'});add('contract_vars',{...b,'مفعل':'فعال','قيمة الخدمات':v,'التاريخ':'30/12/2026','اليوم':'الأربعاء','مدة العقد':'سنة'})}});
 const ok=s=>u.role==='admin'||u.role==='manager'||(u.role==='designer'&&s.book==='design')||(u.role==='service'&&s.book==='service');const sh=i=>{const s=S.find(x=>x.id===i);if(!ok(s))throw Error('لا تملك صلاحية فتح هذا الجدول');return s};const cp=x=>JSON.parse(JSON.stringify(x));
 const L2=(o)=>log.unshift({at:new Date().toISOString(),who:u.email,...o});
-const f={web_start:()=>({me:u,sheets:S.filter(ok)}),web_rows:a=>(sh(a.p_sheet),R.filter(r=>r.s===a.p_sheet).map(r=>({id:r.id,data:r.data}))),
+const f={web_start:()=>({me:u,sheets:S.filter(ok)}),web_poll:a=>{sh(a.p_sheet);const rows=R.filter(r=>r.s===a.p_sheet).map(r=>({id:r.id,data:r.data})),v=JSON.stringify(rows);return v===a.p_ver?{v}:{v,rows}},
 web_set:a=>{const r=R.find(x=>x.id===a.p_row),s=sh(r.s),n={...r.data};for(const k in a.p_changes){const c=s.columns.find(x=>x.key===k);let v=String(a.p_changes[k]??'').trim();if(c.type==='number'){v=v.replace(/[٠-٩]/g,d=>'٠١٢٣٤٥٦٧٨٩'.indexOf(d)).replace(/[,٬]/g,'');if(v&&isNaN(v))throw Error(`عمود «${k}» يقبل أرقامًا فقط`);v=v?+v:null}if(c.type==='select'&&v&&!c.options.includes(v))throw Error(`القيمة «${v}» ليست من اختيارات عمود «${k}»`);if(c.type==='link'&&v&&!/^https?:/i.test(v))throw Error('الرابط يجب أن يبدأ بـ https://');if(k==='رقم القضية'&&v&&R.some(x=>x!==r&&x.s===r.s&&x.data[k]===v))throw Error('رقم القضية موجود بالفعل في هذا الجدول');L2({sheet_id:r.s,case_no:r.data['رقم القضية'],col:k,old_value:n[k],new_value:v});n[k]=v}r.data=n;return{id:r.id,data:n}},
 web_add:a=>{sh(a.p_sheet);const m=Math.max(0,...R.filter(r=>r.s==='clients').map(r=>+(r.data['رقم القضية']||'').slice(4)||0)),r=add(a.p_sheet,a.p_sheet==='clients'?{'رقم القضية':'ق.ر.'+String(m+1).padStart(4,'0')}:{});L2({sheet_id:r.s,case_no:r.data['رقم القضية'],action:'إضافة صف'});return r},
 web_delete:a=>{const i=R.findIndex(r=>r.id===a.p_row);L2({sheet_id:R[i].s,case_no:R[i].data['رقم القضية'],action:'حذف صف',old_value:R[i].data});R.splice(i,1);return null},admin_users:()=>list,admin_set_user:a=>{const x=list.find(x=>x.id===a.p_user);x.name=a.p_name;x.role=a.p_role;return null},admin_log:()=>log};
@@ -121,18 +121,18 @@ return{list,as(x){u=x},async rpc(n,a){await new Promise(r=>setTimeout(r,60));ret
 
 const api=DEMO?demo:live;
 /* ---------- الحالة ---------- */
-let me,sheets=[],cur,rows=[],view=[],cols=[],sel=null,undo=[],sort=null,filt={},busy=0,poll,gen=0,widths={},drag=false,editing=null;
+let me,sheets=[],cur,rows=[],view=[],cols=[],sel=null,undo=[],sort=null,filt={},busy=0,poll,gen=0,widths={},drag=false,editing=null,known=null;
 const locked=c=>(c.locked_for||[]).includes(me.role),val=(r,c)=>{const v=r.data[c.key];return v==null?'':String(v)};
 function status(t,bad){const s=$('.sync');s.textContent=t;s.className='sync'+(bad?' bad':'')}
 function screen(n){for(const i of['login','app','none'])$('#'+i).hidden=i!==n}
 async function start(){const s=await api.rpc('web_start',{});me=s.me;sheets=s.sheets;if(!me||!me.role||!sheets.length)return screen('none');
   screen('app');$('.flag').hidden=!DEMO;$('.who span').textContent=(me.name||me.email)+' ('+ROLES[me.role]+')';$('#del').hidden=me.role==='designer';
   const first=sheets.find(x=>x.book==='management')||sheets[0];await open(first.id);clearInterval(poll);poll=setInterval(()=>{if(!document.hidden)load(true)},5000)}
-async function open(id){closeEd(true);cur=sheets.find(s=>s.id===id);cols=cur.columns;rows=[];sel=null;undo=[];sort=null;filt={};$('#q').value='';$('#toast').hidden=true;nav();render();$('#grid').scrollTo(0,0);await load()}
+async function open(id){closeEd(true);cur=sheets.find(s=>s.id===id);cols=cur.columns;rows=[];known=null;sel=null;undo=[];sort=null;filt={};$('#q').value='';$('#toast').hidden=true;nav();render();$('#grid').scrollTo(0,0);await load()}
 function nav(){const books=[...new Set(sheets.map(s=>s.book))].sort((a,b)=>Object.keys(BOOKS).indexOf(a)-Object.keys(BOOKS).indexOf(b));
   $('.books').replaceChildren(...books.map(b=>{const x=el('button',{textContent:BOOKS[b],onclick:()=>open(sheets.find(s=>s.book===b).id)});x.setAttribute('aria-current',b===cur.book);return x}));
   const t=sheets.filter(s=>s.book===cur.book).map(s=>{const x=el('button',{textContent:s.title,onclick:()=>s!==cur&&open(s.id)});x.setAttribute('aria-current',s===cur);return x});$('.tabs').replaceChildren(...t,el('span'))}
-async function load(quiet){const id=cur.id,g=gen;if(quiet&&(busy||editing))return;try{const r=await api.rpc('web_rows',{p_sheet:id});if(cur.id!==id||g!==gen||busy||editing)return;status('محفوظ');if(JSON.stringify(r)!==JSON.stringify(rows)){const at=sel&&view[sel.r]?.id,at2=sel&&view[sel.r2]?.id;rows=r;calc();if(sel){sel.r=Math.max(0,view.findIndex(x=>x.id===at));const e=view.findIndex(x=>x.id===at2);sel.r2=e<0?sel.r:e;if(!view.length)sel=null}render()}}catch(e){status(e.message,true);if(!quiet)toast(e.message,true)}}
+async function load(quiet){const id=cur.id,g=gen;if(quiet&&(busy||editing))return;try{const p=await api.rpc('web_poll',{p_sheet:id,p_ver:known?.id===id&&known.g===g?known.v:''});if(cur.id!==id||g!==gen||busy||editing)return;status('محفوظ');const r=p.rows;known={id,g,v:p.v};if(r&&JSON.stringify(r)!==JSON.stringify(rows)){const at=sel&&view[sel.r]?.id,at2=sel&&view[sel.r2]?.id;rows=r;calc();if(sel){sel.r=Math.max(0,view.findIndex(x=>x.id===at));const e=view.findIndex(x=>x.id===at2);sel.r2=e<0?sel.r:e;if(!view.length)sel=null}render()}}catch(e){status(e.message,true);if(!quiet)toast(e.message,true)}}
 function calc(){const q=$('#q').value.trim().toLowerCase();view=rows.filter(r=>(!q||cols.some(c=>val(r,c).toLowerCase().includes(q)))&&Object.entries(filt).every(([k,s])=>s.has(val(r,{key:k}))));
   if(sort){const c=cols.find(c=>c.key===sort.k);view.sort((a,b)=>{const x=val(a,c),y=val(b,c);if(!x||!y)return !x-!y;return sort.d*(c.type==='number'?x-y:x.localeCompare(y,'ar',{numeric:true}))})}}
 /* ---------- الجدول ---------- */
